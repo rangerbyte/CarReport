@@ -271,7 +271,7 @@ const CONSUMO_DEF   = 6.2;                     // litros cada 100 km
 const HORAS_DEF = (()=>{ const h=[]; for(let x=6;x<=22;x++){ h.push(x+':00'); h.push(x+':30'); } return h; })();
 
 /* ============================== datos ============================== */
-const VERSION = '1.10', AUTOR = '@eam0248';      // se ven en la portada y en Ajustes
+const VERSION = '2.10', AUTOR = '@eam0248';      // se ven en la portada y en Ajustes
 const KEY = 'parteVehiculo_v1';
 const $ = s => document.querySelector(s);
 const esc = s => String(s??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
@@ -871,11 +871,39 @@ function eliminarParte(k){
 }
 
 /* ------------------------------- firma ------------------------------- */
+const TINTA_FIRMA = [22,58,190];                  // azul de bolígrafo
+/* pasa a azul una firma en imagen: lo oscuro es tinta y el papel queda transparente */
+async function firmaEnAzul(src){
+  const im = new Image(); im.src = src; await im.decode();
+  const z = Math.min(1, 900/im.naturalWidth), c = document.createElement('canvas');
+  c.width = Math.max(1,im.naturalWidth*z); c.height = Math.max(1,im.naturalHeight*z);
+  const g = c.getContext('2d'); g.fillStyle='#fff'; g.fillRect(0,0,c.width,c.height); g.drawImage(im,0,0,c.width,c.height);
+  const d = g.getImageData(0,0,c.width,c.height), p = d.data, n = p.length/4, luz = new Uint8Array(n), h = new Array(256).fill(0);
+  for(let i=0;i<n;i++) h[luz[i] = Math.round(.3*p[4*i]+.59*p[4*i+1]+.11*p[4*i+2])]++;
+  const nivel = q => { let s=0; for(let v=0;v<256;v++){ s+=h[v]; if(s>=n*q) return v; } return 255; };
+  const papel = nivel(.8)*.88, tinta = nivel(.003);
+  if(papel-tinta<25) return src;                  // sin contraste: se deja como está
+  for(let i=0;i<n;i++){
+    const a = Math.max(0, Math.min(1, (papel-luz[i])/((papel-tinta)*.7)));
+    p[4*i]=TINTA_FIRMA[0]; p[4*i+1]=TINTA_FIRMA[1]; p[4*i+2]=TINTA_FIRMA[2]; p[4*i+3]=a*255;
+  }
+  g.putImageData(d,0,0); return c.toDataURL('image/png');
+}
+/* firmas que vienen de antes o de una copia del ordenador */
+async function azularFirmas(){
+  for(const v of DB.vehiculos){
+    if(!v.firmaImg || v.firmaAzul) continue;
+    const antes = v.firmaImg;
+    try{ const n = await firmaEnAzul(antes); if(v.firmaImg===antes){ v.firmaImg=n; v.firmaAzul=true; guardar(); } }
+    catch(e){ console.warn('Firma no convertida', e); }
+  }
+  if(vista.v==='parte' && vista.tab==='pdf') verParte();
+}
 const lz = $('#lienzo'); let cx=null, caja=null, ultimo=null;
 function limpiarFirma(){
   const r=lz.getBoundingClientRect(), z=devicePixelRatio||1;
   lz.width=r.width*z; lz.height=r.height*z; cx=lz.getContext('2d'); cx.scale(z,z);
-  cx.lineWidth=2.6; cx.lineCap=cx.lineJoin='round'; cx.strokeStyle='#0d1c3d'; caja=null; ultimo=null;
+  cx.lineWidth=2.6; cx.lineCap=cx.lineJoin='round'; cx.strokeStyle=`rgb(${TINTA_FIRMA})`; caja=null; ultimo=null;
 }
 function abrirFirma(){ $('#dlgFirma').showModal(); limpiarFirma(); }
 function trazo(e){
@@ -893,7 +921,7 @@ $('#firmaOk').onclick=()=>{
   const w=Math.min(lz.width,(caja[2]+m)*z)-x, h=Math.min(lz.height,(caja[3]+m)*z)-y;
   const c=document.createElement('canvas'); c.width=Math.max(1,w); c.height=Math.max(1,h);
   c.getContext('2d').drawImage(lz,x,y,w,h,0,0,w,h);
-  veh.firmaImg=c.toDataURL('image/png'); guardar(); $('#dlgFirma').close(); verParte();
+  veh.firmaImg=c.toDataURL('image/png'); veh.firmaAzul=true; guardar(); $('#dlgFirma').close(); verParte();
 };
 /* una foto de la firma se reduce para no llenar el almacén del móvil */
 $('#fichFirma').addEventListener('change', async e=>{
@@ -902,7 +930,7 @@ $('#fichFirma').addEventListener('change', async e=>{
     const b=await createImageBitmap(f), s=Math.min(1,900/b.width), c=document.createElement('canvas');
     c.width=b.width*s; c.height=b.height*s; c.getContext('2d').drawImage(b,0,0,c.width,c.height);
     veh.firmaImg = f.type==='image/png' ? c.toDataURL('image/png') : c.toDataURL('image/jpeg',.85);
-    guardar(); verParte();
+    veh.firmaAzul = false; await azularFirmas(); guardar(); verParte();
   }catch(err){ alert('No se ha podido leer esa imagen.'); }
 });
 
@@ -931,9 +959,10 @@ function reemplazarTodo(d){
   const n = Object.keys(d.partes).length;
   if(Object.values(DB.partes).some(tieneDatos) &&
      !confirm(`La copia trae ${n} partes y sustituirá TODO lo que hay en este móvil. ¿Continuar?`)) return;
-  for(const v of d.vehiculos) if(!v.firmaImg){ const x=DB.vehiculos.find(y=>y.id===v.id); if(x) v.firmaImg=x.firmaImg; }
+  for(const v of d.vehiculos) if(!v.firmaImg){ const x=DB.vehiculos.find(y=>y.id===v.id); if(x){ v.firmaImg=x.firmaImg; v.firmaAzul=x.firmaAzul; } }
   DB = d;
   if(guardar()) toast(`Recuperados ${n} partes`);
+  azularFirmas();
   $('#dlgCodigo').close(); atras();
 }
 $('#fichCopia').addEventListener('change', async e=>{
@@ -951,7 +980,7 @@ async function cargarCodigo(t){
     let v = mat && DB.vehiculos.find(x=>x.matricula.trim().toUpperCase()===mat);
     const k = v && clave(v.id,d.anio,d.mes);
     if(k && tieneDatos(DB.partes[k]) && !confirm(`Ya tienes el parte de ${MESES[d.mes]} de ${d.anio} de ${mat}. ¿Sustituirlo?`)) return;
-    if(v) Object.assign(v,d.veh,{id:v.id,firmaImg:v.firmaImg});
+    if(v) Object.assign(v,d.veh,{id:v.id,firmaImg:v.firmaImg,firmaAzul:v.firmaAzul});
     else{ v=Object.assign(nuevoVehiculo(),d.veh,{id:uid(),firmaImg:''}); DB.vehiculos.push(v); }
     DB.partes[clave(v.id,d.anio,d.mes)] = sanear(d.parte); DB.actual=v.id;
     for(const l of ['servicios','usuarios','horas']) ((d.listas||{})[l]||[]).forEach(x=>sumarALista(l,x));
@@ -1163,13 +1192,13 @@ function tituloPDF(){
          `${MESES[DB.mes]} de ${DB.anio}`;
 }
 async function generar(){
-  try{ return await construirPDF(); }
+  try{ await azularFirmas(); return await construirPDF(); }
   catch(e){ console.error(e); alert('No se pudo generar el parte:\n'+e.message); return null; }
 }
 
 /* ============================== arranque ============================== */
 cargar();
-history.replaceState({v:'lista'},''); mostrar({v:'lista'});
+history.replaceState({v:'lista'},''); mostrar({v:'lista'}); azularFirmas();
 document.addEventListener('focusout', ()=>{ if(pendiente) guardar(); });
 document.addEventListener('visibilitychange', ()=>{ if(document.hidden && pendiente) guardar(); });
 window.addEventListener('pagehide', ()=>{ if(pendiente) guardar(); });
