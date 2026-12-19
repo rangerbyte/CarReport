@@ -1,4 +1,4 @@
-const CACHE = 'parte-vehiculo-c29bda4df9cf';
+const CACHE = 'parte-vehiculo-6e4e7bb5a2fb';
 const FICHEROS = ['./', 'index.html', 'manifest.webmanifest', 'icono-180.png', 'icono-192.png', 'icono-512.png', 'icono-mascara-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE).then(c => c.addAll(FICHEROS.map(f => new Request(f, {cache:'reload'})))).then(() => self.skipWaiting())));
